@@ -1,3 +1,4 @@
+import { couldBeEnglish, proseSample } from './language';
 import { ADDED_TEXT_SELECTOR, GLOSS_CLASS, NOTE_CLASS, SENTENCE_CLASS, TRANSLATION_CLASS } from './render';
 
 /** The last entry is the text of a post on X (Twitter), which is not marked up as a paragraph. */
@@ -68,7 +69,7 @@ const MAX_LINK_SHARE = 0.8;
  * order, skipping navigation, footers, and code. Content is what sits in the
  * main container, plus the page's title wherever it is.
  */
-export function findReadableBlocks(doc: Document): HTMLElement[] {
+export function findReadableBlocks(doc: Document, isEnglish: (text: string) => boolean = isReadableEnglish): HTMLElement[] {
   const container = findMainContainer(doc);
   const blocks: HTMLElement[] = [];
 
@@ -107,7 +108,10 @@ export function findHoverRegion(el: Element): HTMLElement | null {
  * outermost element that holds text directly: a whole sentence with its
  * inline links, or a single menu entry.
  */
-export function findRegionBlocks(region: HTMLElement): HTMLElement[] {
+export function findRegionBlocks(
+  region: HTMLElement,
+  isEnglish: (text: string) => boolean = isReadableEnglish,
+): HTMLElement[] {
   const blocks = new Set<HTMLElement>();
   const walker = region.ownerDocument.createTreeWalker(region, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -126,7 +130,7 @@ export function findRegionBlocks(region: HTMLElement): HTMLElement[] {
  * is a whole sentence with its inline links. Null when there is none, or when
  * it is something never written under.
  */
-export function findBlockAround(el: Element): HTMLElement | null {
+export function findBlockAround(el: Element, isEnglish: (text: string) => boolean = isReadableEnglish): HTMLElement | null {
   if (el.closest(NO_TEXT_SELECTOR)) return null;
   let block = el.closest<HTMLElement>(BLOCK_SELECTOR);
   for (let up: Element | null = el; !block && up; up = up.parentElement) {
@@ -176,10 +180,8 @@ function isSiteHeader(el: Element, container: HTMLElement): boolean {
   return !insideMain;
 }
 
-function isEnglish(text: string): boolean {
-  const latin = text.match(/[A-Za-z]/g)?.length ?? 0;
-  const cjk = text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g)?.length ?? 0;
-  return latin >= 3 && latin > cjk;
+function isReadableEnglish(text: string): boolean {
+  return couldBeEnglish(proseSample(text));
 }
 
 function linkShare(el: Element): number {

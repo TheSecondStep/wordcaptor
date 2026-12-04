@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { recordEvidence } from '@/lib/familiarity';
 import { blockText, findBlockAround, findHoverRegion, findReadableBlocks, findRegionBlocks } from '@/lib/extract';
+import { couldBeEnglish, isEnglishDetection, proseSample } from '@/lib/language';
 import {
   TOGGLE_MESSAGE,
   TRANSLATE_PORT,
@@ -104,6 +105,8 @@ export default defineContentScript({
     const runs = new Map<Mode, Run>();
     /** Modes whose run failed here. They wait for the reader instead of starting over by themselves. */
     const failed = new Set<Mode>();
+    const detectedEnglish = new Map<string, boolean>();
+    const detecting = new Set<string>();
 
     async function loadStored() {
       const [storedEnabled, storedMode, mutedSites, storedKnown] = await Promise.all([
@@ -126,6 +129,7 @@ export default defineContentScript({
     });
 
     await ready;
+    await detectInitialSamples();
     apply();
     // A change made in another tab, in the options page, or by talking to the sprite.
     onStored(['enabled', 'mode', 'mutedSites', 'known'], () => void loadStored().then(() => apply()));
@@ -135,8 +139,7 @@ export default defineContentScript({
     new MutationObserver(() => {
       rescan ??= setTimeout(() => {
         rescan = undefined;
-        apply();
-        runs.forEach((run) => void run.scan());
+        refresh();
       }, RESCAN_MS);
     }).observe(document.body, { childList: true, subtree: true });
 
@@ -178,6 +181,47 @@ export default defineContentScript({
       sprite = null;
     });
 
+    function isEnglishText(text: string): boolean {
+      const sample = proseSample(text);
+      if (!couldBeEnglish(sample)) return false;
+      const known = detectedEnglish.get(sample);
+      if (known !== undefined) return known;
+      const pending = detect(sample);
+      if (pending) void pending.then(refresh);
+      return false;
+    }
+
+    function detect(sample: string): Promise<void> | undefined {
+      if (detectedEnglish.has(sample) || detecting.has(sample)) return;
+      detecting.add(sample);
+      return rememberLanguage(sample).finally(() => detecting.delete(sample));
+    }
+
+    async function rememberLanguage(sample: string): Promise<void> {
+      try {
+        detectedEnglish.set(sample, isEnglishDetection(await browser.i18n.detectLanguage(sample)));
+      } catch {
+        detectedEnglish.set(sample, couldBeEnglish(sample));
+      }
+    }
+
+    function refresh(): void {
+      apply();
+      runs.forEach((run) => void run.scan());
+    }
+
+    async function detectInitialSamples(): Promise<void> {
+      const samples = new Set<string>();
+      const record = (text: string): boolean => {
+        const sample = proseSample(text);
+        if (couldBeEnglish(sample)) samples.add(sample);
+        return false;
+      };
+      findReadableBlocks(document, record);
+      if (document.body) findRegionBlocks(document.body, record);
+      await Promise.all([...samples].map((sample) => detect(sample)));
+    }
+
     function active(): boolean {
       return enabled && !muted && ctx.isValid;
     }
@@ -188,7 +232,7 @@ export default defineContentScript({
     }
 
     function hasEnoughToRead(): boolean {
-      return hasRoomToRead() && findReadableBlocks(document).length >= MIN_BLOCKS_TO_START;
+      return hasRoomToRead() && findReadableBlocks(document, isEnglishText).length >= MIN_BLOCKS_TO_START;
     }
 
     /**
@@ -221,7 +265,7 @@ export default defineContentScript({
         onSay: say,
         onDrop: (x, y) => {
           const under = document.elementsFromPoint(x, y).find((element) => element.id !== 'wisp-sprite');
-          const block = under ? findBlockAround(under) : null;
+          const block = under ? findBlockAround(under, isEnglishText) : null;
           if (block) void translateOne(block);
           return block !== null;
         },
@@ -244,7 +288,7 @@ export default defineContentScript({
      * turns Wordcaptor off.
      */
     function toggle() {
-      const waiting = !runs.has(mode) && findReadableBlocks(document).length > 0;
+      const waiting = !runs.has(mode) && findReadableBlocks(document, isEnglishText).length > 0;
       if (active() && !waiting) {
         setEnabled(false);
         return;
@@ -269,7 +313,7 @@ export default defineContentScript({
       } else {
         toggle();
       }
-      if (enabled && findReadableBlocks(document).length === 0 && !showsContentInFrame(document)) {
+      if (enabled && findReadableBlocks(document, isEnglishText).length === 0 && !showsContentInFrame(document)) {
         ensureSprite().say(NOTHING_TO_READ);
       }
     }
@@ -352,7 +396,7 @@ export default defineContentScript({
         return;
       }
       // Alt-clicking a paragraph in learn mode asks for all of it in Chinese.
-      const block = mode === 'learn' ? findBlockAround(event.target) : null;
+      const block = mode === 'learn' ? findBlockAround(event.target, isEnglishText) : null;
       if (block) {
         event.preventDefault();
         void translateOne(block);
@@ -366,7 +410,7 @@ export default defineContentScript({
       const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
       const anchor = range?.commonAncestorContainer;
       const element = anchor instanceof Element ? anchor : anchor?.parentElement;
-      const block = element && active() ? findBlockAround(element) : null;
+      const block = element && active() ? findBlockAround(element, isEnglishText) : null;
       if (!range || !block || !/[A-Za-z]{2}/.test(text) || text.length > MAX_QUESTION_CHARS) {
         sprite?.offer(null);
         return;
@@ -533,7 +577,10 @@ export default defineContentScript({
       async function scan() {
         const fresh: HTMLElement[] = [];
         let previous = '';
-        const blocks = [...findReadableBlocks(document), ...[...regions].flatMap(findRegionBlocks)];
+        const blocks = [
+          ...findReadableBlocks(document, isEnglishText),
+          ...[...regions].flatMap((region) => findRegionBlocks(region, isEnglishText)),
+        ];
         for (const block of blocks) {
           const text = blockText(block);
           if (!texts.has(block) && !isRendered(block, kind)) {
@@ -571,8 +618,10 @@ export default defineContentScript({
         scan,
         include(region) {
           if (ended || regions.has(region)) return;
-          // Most things the pointer rests on are already taken care of.
-          if (findRegionBlocks(region).every((block) => texts.has(block))) return;
+          // Already taken care of, unless its language is still being detected: the next scan reads this set.
+          const before = detecting.size;
+          const blocks = findRegionBlocks(region, isEnglishText);
+          if (detecting.size === before && blocks.every((block) => texts.has(block))) return;
           regions.add(region);
           void scan();
         },

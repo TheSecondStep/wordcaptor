@@ -79,6 +79,31 @@ describe('findReadableBlocks', () => {
     expect(texts()).toEqual(['An English paragraph.']);
   });
 
+  it('does not treat a class name or a file name inside Chinese as English', () => {
+    document.body.innerHTML = `
+      <main>
+        <p>调用 UserRepository.findByEmail 方法。</p>
+        <p>配置写在 config.yaml 里。</p>
+        <p>使用 HTMLElement 创建节点。</p>
+        <p>An English paragraph.</p>
+      </main>`;
+
+    expect(texts()).toEqual(['An English paragraph.']);
+  });
+
+  it('keeps an English sentence that mentions a class name', () => {
+    document.body.innerHTML = `
+      <main>
+        <p>The UserRepository.findByEmail method returns null.</p>
+        <p>The HTMLElement constructor returns an element.</p>
+      </main>`;
+
+    expect(texts()).toEqual([
+      'The UserRepository.findByEmail method returns null.',
+      'The HTMLElement constructor returns an element.',
+    ]);
+  });
+
   it('skips list items that are only links, but keeps prose that contains links', () => {
     document.body.innerHTML = `
       <main>
