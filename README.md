@@ -15,14 +15,9 @@
 
 ## 安装
 
-需要 Node.js（开发时用的是 26，更早的版本没有试过）。
+从 Chrome 网上应用店安装百变小译。上架之后，Chrome 会把扩展更新到新发布的版本。商店页面还没有上线。上线后，把商店页面的链接加到本段。
 
-```bash
-npm install
-npm run build
-```
-
-然后在 Chrome 打开 `chrome://extensions`，开启「开发者模式」，点「加载已解压的扩展程序」，选 `.output/chrome-mv3` 目录。
+从 GitHub 安装时，打开 [wordcaptor 的最新 Release](https://github.com/TheSecondStep/wordcaptor/releases/latest)。下载名为 `wordcaptor-<version>-chrome.zip` 的文件。`<version>` 与 `package.json` 的 `version` 相同。把 zip 解压到一个固定目录。打开 `chrome://extensions`。打开**开发者模式**。点**加载已解压的扩展程序**。选中解压出来的目录。更新时，把新 zip 解压到这同一个目录。回到 `chrome://extensions`，点**重新加载**。
 
 ## 接模型
 
@@ -50,6 +45,8 @@ npm run build
 | 鼠标在导航栏、侧栏、表格上停一下 | 把那一块也处理了 |
 
 ## 开发
+
+开发前运行 `npm install`。开发时用的 Node.js 是 26。更早的版本没有试过。
 
 ```bash
 npm run dev         # 带热更新的开发模式
